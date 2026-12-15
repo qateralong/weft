@@ -1395,7 +1395,7 @@ impl App {
     fn load_invites(self: &Rc<Self>) {
         let Some((name, server, _)) = self.network() else { return };
         if self.demo {
-            let link = "weft://141.11.211.11:8443/K7QF-M2XA#k=g4xfbqwhwx3slxpw73sszriu2w5bsgms7ahkso2mxuk7253bbn7a";
+            let link = "weft://191.101.144.244:8443/K7QF-M2XA#k=g4xfbqwhwx3slxpw73sszriu2w5bsgms7ahkso2mxuk7253bbn7a";
             self.ui().set_invite_created(link.into());
             let row = InviteRow { code: "K7QF-M2XA".into(), link: link.into(), details: "0/5 \u{b7} 6 d 23 h".into() };
             view::sync(&self.invites, vec![row]);

@@ -60,7 +60,7 @@ pub enum Transport {
 pub const MINECRAFT_GROUP: Ipv4Addr = Ipv4Addr::new(224, 0, 2, 60);
 
 /// The server every new installation joins, so the app works without setup.
-pub const PUBLIC_SERVER: &str = "weft://141.11.211.11:8443#k=g4xfbqwhwx3slxpw73sszriu2w5bsgms7ahkso2mxuk7253bbn7a";
+pub const PUBLIC_SERVER: &str = "weft://191.101.144.244:8443#k=g4xfbqwhwx3slxpw73sszriu2w5bsgms7ahkso2mxuk7253bbn7a";
 
 /// The public server link; `WEFT_PUBLIC_SERVER` replaces it, and an empty value turns it off.
 pub fn public_server() -> Option<weft_proto::Link> {

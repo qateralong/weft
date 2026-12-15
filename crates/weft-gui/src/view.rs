@@ -373,10 +373,10 @@ pub fn demo() -> Status {
         public_key: String::new(),
         host: None,
         avatar: None,
-        public_link: Some("weft://141.11.211.11:8443".into()),
+        public_link: Some("weft://191.101.144.244:8443".into()),
         servers: vec![ServerStatus {
-            server: "weft://141.11.211.11:8443".into(),
-            host: "141.11.211.11:8443".into(),
+            server: "weft://191.101.144.244:8443".into(),
+            host: "191.101.144.244:8443".into(),
             connection: Connection::Connected,
             latency_ms: Some(38),
             refused: None,
