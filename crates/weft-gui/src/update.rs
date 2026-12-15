@@ -58,7 +58,13 @@ pub fn fetch() -> Option<Release> {
 /// Whether `tag` (like `v1.2.3`) is newer than this build.
 pub fn newer(tag: &str) -> bool {
     let parse = |text: &str| -> Vec<u64> {
-        text.trim_start_matches('v').split('.').map(|part| part.parse().unwrap_or(0)).collect()
+        text.trim_start_matches('v')
+            .split('.')
+            .map(|part| {
+                let digits: String = part.chars().take_while(|c| c.is_ascii_digit()).collect();
+                digits.parse().unwrap_or(0)
+            })
+            .collect()
     };
     let (theirs, ours) = (parse(tag), parse(env!("CARGO_PKG_VERSION")));
     (0..3)
@@ -204,6 +210,7 @@ mod tests {
     #[test]
     fn compares_versions() {
         assert!(newer("v999.0.0"));
+        assert!(newer("v999.0.0-Hotfix"));
         assert!(!newer("v0.0.1"));
         assert!(!newer(concat!("v", env!("CARGO_PKG_VERSION"))));
     }
