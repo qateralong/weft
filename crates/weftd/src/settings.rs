@@ -234,7 +234,7 @@ mod tests {
             .unwrap();
         let kept = file.load().unwrap();
         assert_eq!(kept.servers, vec![ServerEntry { link: old, up: true, public: false }]);
-        let moved_from = format!("weft://203.0.113.1:8443#k=ci2rw2hrlkx25sxk5gbtj3vhkyaphbnb6xol2j7giyupfoz7vmfq");
+        let moved_from = "weft://203.0.113.1:8443#k=ci2rw2hrlkx25sxk5gbtj3vhkyaphbnb6xol2j7giyupfoz7vmfq";
         std::fs::write(
             file.path(),
             format!(
