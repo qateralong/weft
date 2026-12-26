@@ -45,6 +45,41 @@ pub struct ServerEntry {
     /// Whether to stay connected.
     #[serde(default)]
     pub up: bool,
+    /// Whether this is the built-in public server, so a newer release can move it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub public: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// Moves the stored public server to the link built into this release.
+fn move_public(settings: &mut Settings) -> bool {
+    let Some(current) = public_server() else { return false };
+    let current = current.to_string();
+    if let Some(entry) = settings.servers.iter_mut().find(|entry| entry.link == current) {
+        return std::mem::replace(&mut entry.public, true);
+    }
+    if settings.public_server != Some(true) {
+        return false;
+    }
+    let key = current.parse::<weft_proto::Link>().ok().map(|link| link.server_key);
+    let old = settings
+        .servers
+        .iter()
+        .position(|entry| entry.public)
+        .or_else(|| {
+            let key = key?;
+            settings.servers.iter().position(|entry| {
+                entry.link.parse::<weft_proto::Link>().ok().is_some_and(|link| link.server_key == key)
+            })
+        })
+        .or_else(|| (settings.servers.len() == 1).then_some(0));
+    let Some(index) = old else { return false };
+    let up = settings.servers[index].up;
+    settings.servers[index] = ServerEntry { link: current, up, public: true };
+    true
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,9 +139,12 @@ impl SettingsFile {
                 if let Some(link) = settings.server.take()
                     && settings.servers.is_empty()
                 {
-                    settings.servers.push(ServerEntry { link, up: settings.up });
+                    settings.servers.push(ServerEntry { link, up: settings.up, public: false });
                 }
                 settings.up = false;
+                if move_public(&mut settings) {
+                    let _ = self.save(&settings);
+                }
                 Ok(settings)
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Settings::default()),
@@ -155,8 +193,8 @@ mod tests {
             nickname: Some("n".into()),
             port: Some(4000),
             servers: vec![
-                ServerEntry { link: "weft://x#k=y".into(), up: true },
-                ServerEntry { link: "weft://z#k=y".into(), up: false },
+                ServerEntry { link: "weft://x#k=y".into(), up: true, public: false },
+                ServerEntry { link: "weft://z#k=y".into(), up: false, public: false },
             ],
             ..Settings::default()
         };
@@ -166,9 +204,47 @@ mod tests {
         let loaded = file.load().unwrap();
         assert!(loaded.broadcast);
         assert_eq!(loaded.multicast_groups, vec![MINECRAFT_GROUP]);
-        assert_eq!(loaded.servers, vec![ServerEntry { link: "weft://old#k=y".into(), up: true }]);
+        assert_eq!(loaded.servers, vec![ServerEntry { link: "weft://old#k=y".into(), up: true, public: false }]);
         assert!(loaded.server.is_none() && !loaded.up);
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(!default_nickname().is_empty());
+    }
+
+    #[test]
+    fn moves_the_public_server() {
+        let key = "g4xfbqwhwx3slxpw73sszriu2w5bsgms7ahkso2mxuk7253bbn7a";
+        let old = format!("weft://141.11.211.11:8443#k={key}");
+        let custom = "weft://vpn.example.com:443#k=ci2rw2hrlkx25sxk5gbtj3vhkyaphbnb6xol2j7giyupfoz7vmfq";
+        let dir = std::env::temp_dir().join(format!("weftd-settings-move-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = SettingsFile::new(dir.join("weftd.toml"));
+        std::fs::write(
+            file.path(),
+            format!(
+                "public_server = true\n[[servers]]\nlink = \"{old}\"\nup = true\n[[servers]]\nlink = \"{custom}\"\nup = false\n"
+            ),
+        )
+        .unwrap();
+        let loaded = file.load().unwrap();
+        assert_eq!(loaded.servers[0], ServerEntry { link: PUBLIC_SERVER.into(), up: true, public: true });
+        assert_eq!(loaded.servers[1], ServerEntry { link: custom.into(), up: false, public: false });
+        let reloaded = file.load().unwrap();
+        assert_eq!(reloaded, loaded);
+        std::fs::write(file.path(), format!("public_server = false\n[[servers]]\nlink = \"{old}\"\nup = true\n"))
+            .unwrap();
+        let kept = file.load().unwrap();
+        assert_eq!(kept.servers, vec![ServerEntry { link: old, up: true, public: false }]);
+        let moved_from = format!("weft://203.0.113.1:8443#k=ci2rw2hrlkx25sxk5gbtj3vhkyaphbnb6xol2j7giyupfoz7vmfq");
+        std::fs::write(
+            file.path(),
+            format!(
+                "public_server = true\n[[servers]]\nlink = \"{moved_from}\"\nup = true\npublic = true\n[[servers]]\nlink = \"{custom}\"\nup = false\n"
+            ),
+        )
+        .unwrap();
+        let moved = file.load().unwrap();
+        assert_eq!(moved.servers[0], ServerEntry { link: PUBLIC_SERVER.into(), up: true, public: true });
+        assert_eq!(moved.servers[1], ServerEntry { link: custom.into(), up: false, public: false });
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

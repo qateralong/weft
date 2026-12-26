@@ -1557,7 +1557,12 @@ impl Daemon {
         self.settings.servers = self
             .sessions
             .iter()
-            .map(|session| ServerEntry { link: session.link.to_string(), up: session.up })
+            .enumerate()
+            .map(|(index, session)| ServerEntry {
+                link: session.link.to_string(),
+                up: session.up,
+                public: self.is_public(index),
+            })
             .collect();
         if let Err(error) = self.settings_file.save(&self.settings) {
             tracing::error!(path = %self.settings_file.path().display(), %error, "cannot save settings");

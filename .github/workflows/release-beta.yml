@@ -1,0 +1,90 @@
+name: Beta Release
+
+on:
+  push:
+    tags: ["v*-beta*"]
+
+env:
+  CARGO_TERM_COLOR: always
+  WINTUN_VERSION: 0.14.1
+  NFPM_VERSION: 2.41.0
+  WIX_VERSION: 5.0.2
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p weftd -p weft -p weft-gui
+      - name: MSI
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://www.wintun.net/builds/wintun-$env:WINTUN_VERSION.zip" -OutFile wintun.zip
+          Expand-Archive wintun.zip -DestinationPath wintun
+          Copy-Item wintun/wintun/bin/amd64/wintun.dll target/release/
+          dotnet tool install --global wix --version $env:WIX_VERSION
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          New-Item -ItemType Directory dist | Out-Null
+          wix build packaging/windows/weft.wxs -arch x64 -d Version=$version -d Bin=target\release -o "dist\weft-$version-x64.msi"
+      - name: Install and run the MSI
+        shell: pwsh
+        run: |
+          $msi = (Get-ChildItem dist\*.msi).FullName
+          Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v install.log" -Wait
+          Start-Sleep 5
+          (Get-Service weftd).Status
+          if ((Get-Service weftd).Status -ne 'Running') { Get-Content install.log -Tail 50; exit 1 }
+          & "$env:ProgramFiles\Weft\weft.exe" status
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Start-Process msiexec -ArgumentList "/x `"$msi`" /qn" -Wait
+          if (Get-Service weftd -ErrorAction SilentlyContinue) { exit 1 }
+          if (Get-NetFirewallRule -DisplayName 'Weft*' -ErrorAction SilentlyContinue) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*.msi
+
+  arch:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev
+      - run: cargo build --release --locked -p weftd -p weft -p weft-gui
+      - name: Package
+        run: |
+          curl -fsSL -o nfpm.deb "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_amd64.deb"
+          sudo dpkg -i nfpm.deb
+          export VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml) ARCH=amd64
+          mkdir dist
+          nfpm package --config packaging/linux/nfpm-weft.yaml --packager archlinux --target dist/
+          ls -l dist
+      - name: Install and run the Arch package
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" -e VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)" archlinux:base bash -c '
+            pacman -Syu --noconfirm >/dev/null &&
+            pacman -U --noconfirm /dist/weft-*.pkg.tar.zst >/dev/null &&
+            test "$(weft --version)" = "weft $VERSION"
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch-x86_64
+          path: dist/*.pkg.tar.zst
+
+  release:
+    needs: [windows, arch]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Weft ${GITHUB_REF_NAME#v}" --notes "" --prerelease

@@ -225,6 +225,14 @@ export component AppWindow inherits Window {
                 padding-top: 14px;
                 spacing: 12px;
                 alignment: start;
+                if update-version != "": UpdateBanner {
+                    version: update-version;
+                    stage: update-stage;
+                    progress: update-progress;
+                    download => {
+                        root.download-update();
+                    }
+                }
                 if phase == "starting": Notice {
                     title: I18n.t("gui-starting");
                     busy: true;
@@ -248,14 +256,6 @@ export component AppWindow inherits Window {
                     }
                     join => {
                         root.join();
-                    }
-                }
-                if phase == "main" && update-version != "": UpdateBanner {
-                    version: update-version;
-                    stage: update-stage;
-                    progress: update-progress;
-                    download => {
-                        root.download-update();
                     }
                 }
                 if phase == "main": HorizontalLayout {
