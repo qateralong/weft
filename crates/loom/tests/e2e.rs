@@ -161,9 +161,9 @@ async fn networks_membership_and_discovery() {
     let mut b = Client::connect(&server, 2).await;
 
     let welcome_a = a.hello("alice").await;
-    let pool = Ipv4Addr::new(100, 64, 0, 0).to_bits()..=Ipv4Addr::new(100, 127, 255, 254).to_bits();
+    let pool = Ipv4Addr::new(10, 245, 0, 1).to_bits()..=Ipv4Addr::new(10, 245, 255, 254).to_bits();
     assert!(pool.contains(&welcome_a.address));
-    assert_eq!(welcome_a.prefix_len, 10);
+    assert_eq!(welcome_a.prefix_len, 16);
     assert_eq!(welcome_a.udp_port, u32::from(server.udp_addr.port()));
     let welcome_b = b.hello("bob").await;
     assert!(pool.contains(&welcome_b.address) && welcome_b.address != welcome_a.address);

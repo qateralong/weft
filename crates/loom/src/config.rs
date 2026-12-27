@@ -61,11 +61,11 @@ pub struct Pool {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("pool must look like 100.64.0.0/10 with a prefix from 8 to 30")]
+#[error("pool must look like 10.245.0.0/16 with a prefix from 8 to 30")]
 pub struct PoolError;
 
 impl Pool {
-    pub const DEFAULT: Pool = Pool { network: 0x6440_0000, prefix: 10 };
+    pub const DEFAULT: Pool = Pool { network: 0x0af5_0000, prefix: 16 };
 
     pub fn prefix(&self) -> u8 {
         self.prefix
@@ -113,11 +113,11 @@ mod tests {
 
     #[test]
     fn pool() {
-        let pool: Pool = "100.64.0.0/10".parse().unwrap();
+        let pool: Pool = "10.245.0.0/16".parse().unwrap();
         assert_eq!(pool, Pool::DEFAULT);
-        assert_eq!(Ipv4Addr::from(pool.first_host()), Ipv4Addr::new(100, 64, 0, 1));
-        assert_eq!(Ipv4Addr::from(pool.last_host()), Ipv4Addr::new(100, 127, 255, 254));
-        assert_eq!(Ipv4Addr::from(pool.broadcast()), Ipv4Addr::new(100, 127, 255, 255));
+        assert_eq!(Ipv4Addr::from(pool.first_host()), Ipv4Addr::new(10, 245, 0, 1));
+        assert_eq!(Ipv4Addr::from(pool.last_host()), Ipv4Addr::new(10, 245, 255, 254));
+        assert_eq!(Ipv4Addr::from(pool.broadcast()), Ipv4Addr::new(10, 245, 255, 255));
         assert_eq!("10.1.2.3/24".parse::<Pool>().unwrap().first_host(), u32::from(Ipv4Addr::new(10, 1, 2, 1)));
         for bad in ["10.0.0.0", "10.0.0.0/7", "10.0.0.0/31", "x/10", "10.0.0.0/x"] {
             assert!(bad.parse::<Pool>().is_err(), "{bad}");

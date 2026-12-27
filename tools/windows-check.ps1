@@ -91,7 +91,7 @@ if ($Link) {
     & (Join-Path $root 'weft.exe') status
     Remove-Item Env:WEFT_SOCKET
     foreach ($line in (Weft '\\.\pipe\weftd' status)) {
-        if ($line -match '^\s+\S+\s+(100\.\d+\.\d+\.\d+)\s+online') {
+        if ($line -match '^\s+\S+\s+(\d{1,3}(?:\.\d{1,3}){3})\s+online') {
             Write-Host "ping $($Matches[1])"
             ping -n 4 $Matches[1]
         }

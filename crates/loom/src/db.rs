@@ -190,6 +190,23 @@ impl Db {
         Ok(Self { conn })
     }
 
+    /// Reassign addresses outside the configured pool before serving clients.
+    pub(crate) fn migrate_pool(&mut self, pool: &Pool) -> Result<(), DbError> {
+        let tx = self.conn.transaction()?;
+        let keys = {
+            let mut stmt = tx.prepare("SELECT key FROM devices WHERE address NOT BETWEEN ?1 AND ?2 ORDER BY key")?;
+            stmt.query_map([pool.first_host(), pool.last_host()], |row| row.get::<_, [u8; 32]>(0))?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        for bytes in keys {
+            let key = PublicKey::from_bytes(bytes);
+            let address = allocate_address(&tx, pool, &key)?;
+            tx.execute("UPDATE devices SET address = ?2 WHERE key = ?1", params![key.as_bytes(), address])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn upsert_device(&mut self, key: &PublicKey, nickname: &str, pool: &Pool) -> Result<Device, DbError> {
         self.upsert_device_preferring(key, nickname, pool, None)
     }
@@ -225,10 +242,7 @@ impl Db {
                 };
                 let address = match wanted {
                     Some(address) => address,
-                    None => match keyed_address(&tx, pool, key)? {
-                        Some(address) => address,
-                        None => free_address(&tx, pool)?,
-                    },
+                    None => allocate_address(&tx, pool, key)?,
                 };
                 tx.execute(
                     "INSERT INTO devices (key, nickname, address, created, last_seen) VALUES (?1, ?2, ?3, ?4, ?4)",
@@ -846,6 +860,13 @@ fn is_dns_address(address: u32) -> bool {
     address == u32::from(weft_proto::DNS_ADDRESS) || address == u32::from(LEGACY_DNS_ADDRESS)
 }
 
+fn allocate_address(conn: &Connection, pool: &Pool, key: &PublicKey) -> Result<u32, DbError> {
+    match keyed_address(conn, pool, key)? {
+        Some(address) => Ok(address),
+        None => free_address(conn, pool),
+    }
+}
+
 /// An address derived from the key, so a device gets the same address on every server with the
 /// same pool and devices from different servers rarely clash on a client that uses both.
 fn keyed_address(conn: &Connection, pool: &Pool, key: &PublicKey) -> Result<Option<u32>, DbError> {
@@ -926,13 +947,37 @@ mod tests {
         assert!(
             Pool::DEFAULT.first_host() <= u32::from(a.address) && u32::from(a.address) <= Pool::DEFAULT.last_host()
         );
-        let wanted = Ipv4Addr::new(100, 64, 7, 7);
+        let wanted = Ipv4Addr::new(10, 245, 7, 7);
         let c = db.upsert_device_preferring(&key(3), "c", &Pool::DEFAULT, Some(wanted)).unwrap();
         assert_eq!(c.address, wanted);
         let d = db.upsert_device_preferring(&key(4), "d", &Pool::DEFAULT, Some(wanted)).unwrap();
         assert_ne!(d.address, wanted);
         let outside = db.upsert_device_preferring(&key(5), "e", &Pool::DEFAULT, Some(Ipv4Addr::new(10, 0, 0, 1)));
         assert!(Pool::DEFAULT.first_host() <= u32::from(outside.unwrap().address));
+    }
+
+    #[test]
+    fn changing_pool_preserves_membership_and_rolls_back_if_it_runs_out_of_addresses() {
+        let mut db = Db::open_in_memory().unwrap();
+        let legacy = "100.64.0.0/10".parse().unwrap();
+        let smaller = "10.0.0.0/30".parse().unwrap();
+        let owner = db.upsert_device(&key(1), "owner", &legacy).unwrap();
+        for n in 2..=3 {
+            db.upsert_device(&key(n), "peer", &legacy).unwrap();
+        }
+        let network = db.create_network("lan", "password hash", &owner.key).unwrap();
+        assert!(matches!(db.migrate_pool(&smaller), Err(DbError::PoolExhausted)));
+        assert_eq!(db.upsert_device(&owner.key, "owner", &legacy).unwrap(), owner);
+
+        db.migrate_pool(&Pool::DEFAULT).unwrap();
+        let updated = db.upsert_device(&owner.key, "owner", &Pool::DEFAULT).unwrap();
+        assert!((Pool::DEFAULT.first_host()..=Pool::DEFAULT.last_host()).contains(&u32::from(updated.address)));
+        assert_eq!(db.network_by_name("lan").unwrap().unwrap().id, network);
+        assert!(
+            db.memberships(&owner.key).unwrap().iter().any(|entry| entry.name == "lan" && entry.role == Role::Owner)
+        );
+        db.migrate_pool(&Pool::DEFAULT).unwrap();
+        assert_eq!(db.upsert_device(&owner.key, "owner", &Pool::DEFAULT).unwrap(), updated);
     }
 
     #[test]

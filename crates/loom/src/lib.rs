@@ -37,7 +37,7 @@ pub struct Server {
 }
 
 impl Server {
-    pub async fn start(config: Config, keypair: StaticKeypair, db: Db) -> io::Result<Self> {
+    pub async fn start(config: Config, keypair: StaticKeypair, mut db: Db) -> io::Result<Self> {
         let (listener, socket) = bind_pair(config.listen).await?;
         let tcp_addr = listener.local_addr()?;
         let socket = Arc::new(socket);
@@ -46,6 +46,7 @@ impl Server {
         let own = ObfsKey::for_receiver(&public_key);
         let tls = tls::acceptor(&config).map_err(io::Error::other)?;
         let panel = Arc::new(panel::Panel::new(config.data_dir.clone()));
+        db.migrate_pool(&config.pool).map_err(io::Error::other)?;
         let hub = Arc::new(Mutex::new(Hub::new(db, config)));
         let (stop, stopped) = tokio::sync::watch::channel(false);
         let keypair = Arc::new(keypair);

@@ -36,6 +36,18 @@ Newer versions install over older ones the same way, or from the app itself.
 
 Server only: `weft-loom` packages, static `loom-*-musl` binaries or `ghcr.io/qateralong/loom` ([compose.yaml](packaging/docker/compose.yaml)).
 
+## Using Weft with Tailscale
+
+Loom defaults to `10.245.0.0/16`, outside the `100.64.0.0/10` range used by Tailscale.
+Upgrade the Loom server (or the Weft app if it hosts the server) and the Weft clients. If an
+existing Loom config explicitly sets a CGNAT pool, choose a private subnet that does not overlap
+your LAN or routes advertised by Tailscale.
+
+On startup, Loom moves devices outside the configured pool into it. Networks and memberships
+are preserved. Update any saved peer IP addresses on clients and in games after the move.
+The time to migrate depends on the number of registered devices. If the pool is too small, Loom
+reports the error and rolls back the address changes.
+
 ## Components
 
 | Name | Role |

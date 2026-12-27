@@ -60,6 +60,7 @@ struct Session {
     /// Why the server turned this device away last time.
     refused: Option<Failure>,
     welcome: Option<Welcome>,
+    assigned_address: Option<(Ipv4Addr, u8)>,
     state: State,
     candidates: Vec<SocketAddr>,
     candidates_at: Option<Instant>,
@@ -86,6 +87,7 @@ impl Session {
             latency: None,
             refused: None,
             welcome: None,
+            assigned_address: None,
             state: State::default(),
             candidates: Vec::new(),
             candidates_at: None,
@@ -916,16 +918,21 @@ impl Daemon {
 
     /// Removes a server and the address it gave, so another server may give one in its range.
     fn forget_session(&mut self, index: usize) {
-        let address = self.sessions[index].address();
         self.disconnect_session(index);
-        self.sessions.remove(index);
-        let Some(address) = address else { return };
-        if self.sessions.iter().any(|session| session.address() == Some(address)) {
+        if let Some((address, _)) = self.sessions.remove(index).assigned_address {
+            self.detach_unused_address(address);
+        }
+    }
+
+    fn detach_unused_address(&mut self, address: Ipv4Addr) {
+        if self.sessions.iter().any(|session| session.assigned_address.is_some_and(|(ip, _)| ip == address)) {
             return;
         }
         let Some(position) = self.addresses.iter().position(|&(known, _)| known == address) else { return };
         let (_, prefix) = self.addresses.remove(position);
-        if let Some(tun) = &self.tun
+        if self.addresses.is_empty() {
+            self.tun = None;
+        } else if let Some(tun) = &self.tun
             && let Err(error) = tun.remove_address(address, prefix)
         {
             tracing::warn!(%address, %error, "cannot remove an address from the tun interface");
@@ -956,6 +963,9 @@ impl Daemon {
         if self.sessions.iter().all(|session| !session.up) {
             self.tun = None;
             self.addresses.clear();
+            for session in &mut self.sessions {
+                session.assigned_address = None;
+            }
             self.mesh.set_locals(&[]);
         }
         let peers = self.peer_configs();
@@ -1014,8 +1024,18 @@ impl Daemon {
         let address = Ipv4Addr::from(welcome.address);
         let prefix = welcome.prefix_len.min(32) as u8;
         tracing::info!(%server, %address, "connected to the server");
+        let previous = self.sessions[index].assigned_address;
+        if let Some((old_address, old_prefix)) = previous
+            && (old_address, old_prefix) != (address, prefix)
+        {
+            self.sessions[index].assigned_address = None;
+            self.detach_unused_address(old_address);
+        }
+        self.sessions[index].assigned_address = Some((address, prefix));
         self.attach_address(address, prefix);
-        if self.settings.address.is_none() {
+        if self.settings.address != Some(address)
+            && (self.settings.address.is_none() || previous.is_some_and(|(old, _)| self.settings.address == Some(old)))
+        {
             self.settings.address = Some(address);
             self.save_settings();
         }
@@ -1704,6 +1724,40 @@ mod tests {
         let b = session(&format!("weft://[2001:db8::1]:7443#k={key}"));
         assert_eq!(b.host(), "[2001:db8::1]:7443");
         assert_eq!(b.matches("[2001:db8::1]"), 1);
+    }
+
+    #[tokio::test]
+    async fn reconnecting_replaces_an_address_after_its_last_server_moves() {
+        let dir = std::env::temp_dir().join(format!("weftd-pool-change-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (_, commands) = mpsc::channel(1);
+        let mut daemon = Daemon::new(
+            StaticKeypair::from_secret(&[1; 32]),
+            SettingsFile::new(dir.join("weftd.toml")),
+            Options { tun_name: "weft-test".into(), port: Some(0), echo: true, state_dir: dir.clone() },
+            commands,
+        )
+        .await
+        .unwrap();
+        let key = "ci2rw2hrlkx25sxk5gbtj3vhkyaphbnb6xol2j7giyupfoz7vmfq";
+        let a = daemon.add_session(format!("weft://127.0.0.1:8001#k={key}").parse().unwrap(), true);
+        let b = daemon.add_session(format!("weft://127.0.0.1:8002#k={key}").parse().unwrap(), true);
+        let old = Ipv4Addr::new(100, 64, 0, 7);
+        let new = Ipv4Addr::new(10, 245, 0, 8);
+        let welcome =
+            |address: Ipv4Addr, prefix_len| Welcome { address: address.into(), prefix_len, ..Default::default() };
+        let server = "127.0.0.1:8001".parse().unwrap();
+        daemon.on_connected(a, welcome(old, 10), server);
+        daemon.on_connected(b, welcome(old, 10), server);
+        daemon.on_control(a, ControlEvent::Closed("server restarted".into())).await;
+        daemon.on_connected(a, welcome(new, 16), server);
+        assert_eq!(daemon.addresses, [(old, 10), (new, 16)]);
+
+        daemon.on_control(b, ControlEvent::Closed("server restarted".into())).await;
+        daemon.on_connected(b, welcome(new, 16), server);
+        assert_eq!(daemon.addresses, [(new, 16)]);
+        assert_eq!(daemon.settings_file.load().unwrap().address, Some(new));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

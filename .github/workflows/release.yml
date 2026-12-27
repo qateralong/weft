@@ -2,7 +2,7 @@ name: Release
 
 on:
   push:
-    tags: ["v*", "!v*-beta*"]
+    tags: ["v*", "!v*-beta*", "!v1.1.19"]
   workflow_dispatch:
     inputs:
       tag:

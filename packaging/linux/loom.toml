@@ -5,7 +5,7 @@ listen = "0.0.0.0:443"
 # Host name or IP address that clients connect to.
 # public_host = "vpn.example.com"
 data_dir = "/var/lib/loom"
-# pool = "100.64.0.0/10"
+# pool = "10.245.0.0/16"
 # max_members = 250
 # Relay limits in Mbit/s for peers that cannot connect directly; 0 means no limit.
 # relay_mbit = 32
