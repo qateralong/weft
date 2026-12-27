@@ -6,18 +6,22 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag to build and attach to an existing release
+        description: Release tag, or source ref for Windows installer validation
         required: true
         type: string
+      windows_only:
+        description: Build and test the Windows installer without publishing
+        required: false
+        type: boolean
+        default: false
 
 env:
   CARGO_TERM_COLOR: always
-  WINTUN_VERSION: 0.14.1
   NFPM_VERSION: 2.41.0
-  WIX_VERSION: 5.0.2
 
 jobs:
   linux:
+    if: ${{ !inputs.windows_only }}
     strategy:
       fail-fast: false
       matrix:
@@ -64,43 +68,12 @@ jobs:
           path: dist/*
 
   windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag || github.ref }}
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --locked -p weftd -p weft -p weft-gui
-      - name: MSI
-        shell: pwsh
-        run: |
-          Invoke-WebRequest "https://www.wintun.net/builds/wintun-$env:WINTUN_VERSION.zip" -OutFile wintun.zip
-          Expand-Archive wintun.zip -DestinationPath wintun
-          Copy-Item wintun/wintun/bin/amd64/wintun.dll target/release/
-          dotnet tool install --global wix --version $env:WIX_VERSION
-          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
-          New-Item -ItemType Directory dist | Out-Null
-          wix build packaging/windows/weft.wxs -arch x64 -d Version=$version -d Bin=target\release -o "dist\weft-$version-x64.msi"
-      - name: Install and run the MSI
-        shell: pwsh
-        run: |
-          $msi = (Get-ChildItem dist\*.msi).FullName
-          Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v install.log" -Wait
-          Start-Sleep 5
-          (Get-Service weftd).Status
-          if ((Get-Service weftd).Status -ne 'Running') { Get-Content install.log -Tail 50; exit 1 }
-          & "$env:ProgramFiles\Weft\weft.exe" status
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          Start-Process msiexec -ArgumentList "/x `"$msi`" /qn" -Wait
-          if (Get-Service weftd -ErrorAction SilentlyContinue) { exit 1 }
-          if (Get-NetFirewallRule -DisplayName 'Weft*' -ErrorAction SilentlyContinue) { exit 1 }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows
-          path: dist/*.msi
+    uses: ./.github/workflows/windows-installer.yml
+    with:
+      source-ref: ${{ inputs.tag || github.ref }}
 
   macos:
+    if: ${{ !inputs.windows_only }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -144,6 +117,7 @@ jobs:
           path: dist/*
 
   loom-static:
+    if: ${{ !inputs.windows_only }}
     strategy:
       fail-fast: false
       matrix:
@@ -168,6 +142,7 @@ jobs:
           path: dist/*
 
   docker:
+    if: ${{ !inputs.windows_only }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -195,7 +170,9 @@ jobs:
           docker push "ghcr.io/qateralong/loom:$version"
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: >-
+      ${{ !inputs.windows_only &&
+          (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') }}
     needs: [linux, windows, macos, docker, loom-static]
     runs-on: ubuntu-latest
     permissions:

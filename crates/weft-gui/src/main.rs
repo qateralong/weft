@@ -773,7 +773,7 @@ impl App {
             .await;
             match installed {
                 // The installer replaces this program and starts the new version itself.
-                Ok(()) if plan.installer == update::Installer::Msi => {
+                Ok(()) if matches!(plan.installer, update::Installer::Exe | update::Installer::Msi) => {
                     let _ = slint::quit_event_loop();
                 }
                 Ok(()) => {

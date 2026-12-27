@@ -18,11 +18,14 @@ Download a package from [Releases](https://github.com/qateralong/weft/releases/l
 
 | System | Package |
 |---|---|
-| Windows | `weft-*-x64.msi` |
+| Windows x64 | `weft-*-x64-setup.exe` |
 | macOS (Apple silicon and Intel) | `weft-*-universal.pkg` |
 | Debian, Ubuntu | `weft_*_amd64.deb`, `weft_*_arm64.deb` |
 | Fedora, openSUSE | `weft-*.x86_64.rpm`, `weft-*.aarch64.rpm` |
 | Arch | `weft-*-x86_64.pkg.tar.zst`, `weft-*-aarch64.pkg.tar.zst` |
+
+On Windows, run the setup EXE. It starts the Weft service and opens the app when it finishes.
+An existing MSI installation is replaced during setup, with Weft settings kept.
 
 On Linux install it with the system's package manager, from the folder you downloaded it to:
 

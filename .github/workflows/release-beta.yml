@@ -6,52 +6,13 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  WINTUN_VERSION: 0.14.1
   NFPM_VERSION: 2.41.0
-  WIX_VERSION: 5.0.2
 
 jobs:
   windows:
-    runs-on: ${{ github.ref_name == 'v1.1.19' && 'windows-11-vs2026-arm' || 'windows-latest' }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --locked --target x86_64-pc-windows-msvc -p weftd -p weft -p weft-gui
-      - name: MSI
-        shell: pwsh
-        env:
-          DOTNET_ROLL_FORWARD: Major
-        run: |
-          Invoke-WebRequest "https://www.wintun.net/builds/wintun-$env:WINTUN_VERSION.zip" -OutFile wintun.zip
-          Expand-Archive wintun.zip -DestinationPath wintun
-          $bin = 'target\x86_64-pc-windows-msvc\release'
-          Copy-Item wintun/wintun/bin/amd64/wintun.dll $bin
-          dotnet tool install --global wix --version $env:WIX_VERSION
-          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
-          New-Item -ItemType Directory dist | Out-Null
-          wix build packaging/windows/weft.wxs -arch x64 -d Version=$version -d "Bin=$bin" -o "dist\weft-$version-x64.msi"
-      - name: Install and run the MSI
-        shell: pwsh
-        run: |
-          $msi = (Get-ChildItem dist\*.msi).FullName
-          $install = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v install.log" -Wait -PassThru
-          if ($install.ExitCode -ne 0) { Get-Content install.log -Tail 100; exit $install.ExitCode }
-          Start-Sleep 5
-          (Get-Service weftd).Status
-          if ((Get-Service weftd).Status -ne 'Running') { Get-Content install.log -Tail 50; exit 1 }
-          & "$env:ProgramFiles\Weft\weft.exe" status
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          $uninstall = Start-Process msiexec -ArgumentList "/x `"$msi`" /qn" -Wait -PassThru
-          if ($uninstall.ExitCode -ne 0) { exit $uninstall.ExitCode }
-          if (Get-Service weftd -ErrorAction SilentlyContinue) { exit 1 }
-          if (Get-NetFirewallRule -DisplayName 'Weft*' -ErrorAction SilentlyContinue) { exit 1 }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows
-          path: dist/*.msi
+    uses: ./.github/workflows/windows-installer.yml
+    with:
+      source-ref: ${{ github.ref }}
 
   arch:
     runs-on: ubuntu-22.04
@@ -113,7 +74,7 @@ jobs:
         run: |
           : > release-notes.md
           if [[ "$GITHUB_REF_NAME" == v1.1.19 ]]; then
-            test -f dist/weft-1.1.19-x64.msi
+            test -f dist/weft-1.1.19-x64-setup.exe
             test -f dist/weft-1.1.19-1-x86_64.pkg.tar.zst
             test -f dist/weft-loom-1.1.19-1-x86_64.pkg.tar.zst
             test "$(find dist -maxdepth 1 -type f | wc -l)" -eq 3

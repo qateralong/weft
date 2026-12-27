@@ -1,5 +1,5 @@
 //! Looks for a newer release on GitHub at start and every six hours, and installs it with the
-//! system's own installer.
+//! package for the current system.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -76,6 +76,7 @@ pub fn newer(tag: &str) -> bool {
 /// How a downloaded package gets installed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Installer {
+    Exe,
     Msi,
     Pkg,
     Pacman,
@@ -92,10 +93,20 @@ pub struct Plan {
 
 /// The package of `release` for this system, when the app can install it by itself.
 pub fn plan(release: &Release) -> Option<Plan> {
-    let installer = installer()?;
-    let arch = std::env::consts::ARCH;
+    if cfg!(windows) {
+        return windows_plan(release, std::env::consts::ARCH);
+    }
+    plan_for(release, installer()?, std::env::consts::ARCH)
+}
+
+fn windows_plan(release: &Release, arch: &str) -> Option<Plan> {
+    plan_for(release, Installer::Exe, arch).or_else(|| plan_for(release, Installer::Msi, arch))
+}
+
+fn plan_for(release: &Release, installer: Installer, arch: &str) -> Option<Plan> {
     let wanted = |name: &str| match installer {
-        Installer::Msi => arch == "x86_64" && name.ends_with("-x64.msi"),
+        Installer::Exe => arch == "x86_64" && is_app(name, "weft-") && name.ends_with("-x64-setup.exe"),
+        Installer::Msi => arch == "x86_64" && is_app(name, "weft-") && name.ends_with("-x64.msi"),
         Installer::Pkg => {
             name.ends_with("-universal.pkg")
                 || name.ends_with(&format!("-{}.pkg", if arch == "aarch64" { "arm64" } else { arch }))
@@ -116,9 +127,6 @@ fn is_app(name: &str, prefix: &str) -> bool {
 }
 
 fn installer() -> Option<Installer> {
-    if cfg!(windows) {
-        return Some(Installer::Msi);
-    }
     if cfg!(target_os = "macos") {
         return Some(Installer::Pkg);
     }
@@ -178,6 +186,13 @@ pub fn download(asset: &Asset, progress: impl Fn(u8)) -> Result<PathBuf, String>
 /// when done; elsewhere this waits for it, and a Linux package update restarts the app.
 pub fn install(plan: &Plan, path: &Path) -> Result<(), String> {
     let mut command = match plan.installer {
+        Installer::Exe => {
+            return Command::new(path)
+                .args(["/SILENT", "/LAUNCHWEFT", "/NORESTART"])
+                .spawn()
+                .map(drop)
+                .map_err(|error| error.to_string());
+        }
         Installer::Msi => {
             let mut command = Command::new("msiexec");
             command.arg("/i").arg(path).args(["/passive", "/norestart"]);
@@ -213,6 +228,23 @@ mod tests {
         assert!(newer("v999.0.0-Hotfix"));
         assert!(!newer("v0.0.1"));
         assert!(!newer(concat!("v", env!("CARGO_PKG_VERSION"))));
+    }
+
+    #[test]
+    fn prefers_the_windows_setup_and_falls_back_to_msi() {
+        let asset = |name: &str| Asset { name: name.into(), url: format!("{DOWNLOADS}v9.0.0/{name}"), sha256: None };
+        let mut release = Release {
+            tag: "v9.0.0".into(),
+            url: String::new(),
+            checked: 0,
+            assets: vec![asset("weft-9.0.0-x64.msi"), asset("weft-loom-9.0.0-x64-setup.exe")],
+        };
+        assert_eq!(windows_plan(&release, "x86_64").unwrap().installer, Installer::Msi);
+        release.assets.push(asset("weft-9.0.0-x64-setup.exe"));
+        let plan = windows_plan(&release, "x86_64").unwrap();
+        assert_eq!(plan.installer, Installer::Exe);
+        assert_eq!(plan.asset.name, "weft-9.0.0-x64-setup.exe");
+        assert!(windows_plan(&release, "aarch64").is_none());
     }
 
     #[test]

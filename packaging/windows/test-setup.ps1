@@ -1,0 +1,93 @@
+param(
+    [Parameter(Mandatory)][string]$Setup
+)
+
+$ErrorActionPreference = 'Stop'
+$Setup = (Resolve-Path $Setup).Path
+$app = Join-Path $env:ProgramFiles 'Weft'
+$uninstall = Join-Path $app 'unins000.exe'
+$runKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run'
+$work = New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) "weft-setup-test-$([guid]::NewGuid())")
+$softwareState = Join-Path $env:ProgramData 'Weft\installer-test.txt'
+
+function Invoke-Package([string]$File, [string]$Arguments, [string]$Log) {
+    $oldTime = Get-Date
+    $process = Start-Process $File -ArgumentList $Arguments -PassThru
+    if (-not $process.WaitForExit(120000)) { throw "Installation timed out: $File" }
+    Write-Host "$([IO.Path]::GetFileName($File)) completed in $([int]((Get-Date) - $oldTime).TotalSeconds)s"
+    if ($process.ExitCode -ne 0) {
+        if (Test-Path $Log) { Get-Content $Log -Tail 80 }
+        throw "Installer exit code $($process.ExitCode)"
+    }
+}
+
+function Assert-WeftInstalled {
+    $service = Get-Service weftd
+    if ($service.Status -ne 'Running' -or $service.StartType -ne 'Automatic') {
+        throw 'Expected weftd to be running with automatic startup'
+    }
+    if ((Get-ItemPropertyValue $runKey Weft) -ne ('"' + $app + '\weft-gui.exe" --hidden')) {
+        throw 'Missing Weft sign-in startup entry'
+    }
+    $pathEntries = [Environment]::GetEnvironmentVariable('Path', 'Machine').Split(';')
+    if (@($pathEntries | Where-Object { $_ -eq $app }).Count -ne 1) {
+        throw 'Expected exactly one Weft entry in the system PATH'
+    }
+    & "$app\weft.exe" status
+    if ($LASTEXITCODE -ne 0) { throw 'weftd did not respond' }
+}
+
+$log = Join-Path $work.FullName 'setup.log'
+$installArgs = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LANG=english /LOG=""$log"""
+try {
+    # GitHub's disposable Windows runner exercises clean installation without MSI.
+    $msi = Get-Service msiserver
+    $originalStartType = $msi.StartType
+    $wasRunning = $msi.Status -eq 'Running'
+    try {
+        Stop-Service msiserver
+        Set-Service msiserver -StartupType Disabled
+        Invoke-Package $Setup "$installArgs /LAUNCHWEFT" $log
+        Assert-WeftInstalled
+        if (-not (Select-String -Path $log -Pattern 'Filename: .*\\weft-gui\.exe' -Quiet)) {
+            throw 'The installer did not start the Weft GUI'
+        }
+        Get-Process weft-gui -ErrorAction SilentlyContinue | Stop-Process
+        Invoke-Package $Setup $installArgs $log
+        Assert-WeftInstalled
+        Invoke-Package $uninstall '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' $log
+    }
+    finally {
+        Set-Service msiserver -StartupType $originalStartType
+        if ($wasRunning) { Start-Service msiserver }
+    }
+    if (Get-Service weftd -ErrorAction SilentlyContinue) { throw 'Uninstall left the Weft service installed' }
+    if (Get-ItemProperty $runKey -Name Weft -ErrorAction SilentlyContinue) { throw 'Uninstall left a startup entry' }
+    if ([Environment]::GetEnvironmentVariable('Path', 'Machine').Split(';') -contains $app) {
+        throw 'Uninstall left a PATH entry'
+    }
+
+    $legacy = Join-Path $work.FullName 'weft-1.1.19-x64.msi'
+    $legacyLog = Join-Path $work.FullName 'msi.log'
+    Invoke-WebRequest 'https://github.com/qateralong/weft/releases/download/v1.1.19/weft-1.1.19-x64.msi' -OutFile $legacy
+    if ((Get-FileHash $legacy -Algorithm SHA256).Hash -ne '62a5868b0ef05e99104e8cbed268a13125cd652f3c551964491486ec9612b0e8') {
+        throw 'Legacy Weft MSI checksum mismatch'
+    }
+    Invoke-Package "$env:WINDIR\System32\msiexec.exe" "/i ""$legacy"" /qn /norestart /l*v ""$legacyLog""" $legacyLog
+    if (-not (Test-Path (Split-Path $softwareState))) {
+        New-Item -Type Directory (Split-Path $softwareState) | Out-Null
+    }
+    Set-Content $softwareState 'preserve across upgrade'
+    Invoke-Package $Setup $installArgs $log
+    Assert-WeftInstalled
+    if ((Get-Content $softwareState) -ne 'preserve across upgrade') { throw 'Upgrade lost Weft state' }
+    $oldProduct = Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+        Where-Object { $_.DisplayName -eq 'Weft' -and $_.WindowsInstaller -eq 1 }
+    if ($oldProduct) { throw 'Upgrade left the old MSI installed' }
+    Invoke-Package $uninstall '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' $log
+    if (-not (Test-Path $softwareState)) { throw 'Uninstall removed Weft state' }
+}
+finally {
+    Remove-Item $softwareState -Force -ErrorAction SilentlyContinue
+    Remove-Item $work.FullName -Recurse -Force -ErrorAction SilentlyContinue
+}

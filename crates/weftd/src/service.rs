@@ -94,11 +94,16 @@ pub fn uninstall() -> io::Result<()> {
 pub fn install() -> io::Result<()> {
     use std::ffi::OsString;
 
-    use windows_service::service::{ServiceAccess, ServiceErrorControl, ServiceInfo, ServiceStartType, ServiceType};
+    use windows_service::service::{
+        ServiceAccess, ServiceErrorControl, ServiceInfo, ServiceStartType, ServiceState, ServiceType,
+    };
     use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 
-    let manager =
-        ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CREATE_SERVICE).map_err(io::Error::other)?;
+    let manager = ServiceManager::local_computer(
+        None::<&str>,
+        ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE,
+    )
+    .map_err(io::Error::other)?;
     let info = ServiceInfo {
         name: OsString::from(NAME),
         display_name: OsString::from("Weft"),
@@ -111,10 +116,21 @@ pub fn install() -> io::Result<()> {
         account_name: None,
         account_password: None,
     };
-    let service =
-        manager.create_service(&info, ServiceAccess::CHANGE_CONFIG | ServiceAccess::START).map_err(io::Error::other)?;
+    let access = ServiceAccess::CHANGE_CONFIG | ServiceAccess::QUERY_STATUS | ServiceAccess::START;
+    let service = match manager.create_service(&info, access) {
+        Ok(service) => service,
+        Err(windows_service::Error::Winapi(error)) if error.raw_os_error() == Some(1073) => {
+            let service = manager.open_service(NAME, access).map_err(io::Error::other)?;
+            service.change_config(&info).map_err(io::Error::other)?;
+            service
+        }
+        Err(error) => return Err(io::Error::other(error)),
+    };
     service.set_description(DESCRIPTION).map_err(io::Error::other)?;
-    service.start::<&str>(&[]).map_err(io::Error::other)
+    if service.query_status().map_err(io::Error::other)?.current_state == ServiceState::Stopped {
+        service.start::<&str>(&[]).map_err(io::Error::other)?;
+    }
+    wait_for_service(&service, ServiceState::Running, ServiceState::StartPending)
 }
 
 #[cfg(windows)]
@@ -124,13 +140,47 @@ pub fn uninstall() -> io::Result<()> {
 
     let manager =
         ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT).map_err(io::Error::other)?;
-    let service = manager
-        .open_service(NAME, ServiceAccess::QUERY_STATUS | ServiceAccess::STOP | ServiceAccess::DELETE)
-        .map_err(io::Error::other)?;
-    if service.query_status().map_err(io::Error::other)?.current_state != ServiceState::Stopped {
-        let _ = service.stop();
+    let service =
+        match manager.open_service(NAME, ServiceAccess::QUERY_STATUS | ServiceAccess::STOP | ServiceAccess::DELETE) {
+            Ok(service) => service,
+            Err(windows_service::Error::Winapi(error)) if error.raw_os_error() == Some(1060) => return Ok(()),
+            Err(error) => return Err(io::Error::other(error)),
+        };
+    match service.query_status().map_err(io::Error::other)?.current_state {
+        ServiceState::Stopped | ServiceState::StopPending => {}
+        _ => {
+            service.stop().map_err(io::Error::other)?;
+        }
     }
+    wait_for_service(&service, ServiceState::Stopped, ServiceState::StopPending)?;
     service.delete().map_err(io::Error::other)
+}
+
+#[cfg(windows)]
+fn wait_for_service(
+    service: &windows_service::service::Service,
+    ready: windows_service::service::ServiceState,
+    pending: windows_service::service::ServiceState,
+) -> io::Result<()> {
+    use std::time::{Duration, Instant};
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let status = service.query_status().map_err(io::Error::other)?;
+        if status.current_state == ready {
+            return Ok(());
+        }
+        if status.current_state != pending {
+            return Err(io::Error::other(format!(
+                "Weft service is {:?}, expected {ready:?} (exit code {:?})",
+                status.current_state, status.exit_code
+            )));
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, format!("Weft service did not reach {ready:?}")));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 #[cfg(windows)]
