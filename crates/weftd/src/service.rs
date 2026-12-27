@@ -130,7 +130,7 @@ pub fn install() -> io::Result<()> {
     if service.query_status().map_err(io::Error::other)?.current_state == ServiceState::Stopped {
         service.start::<&str>(&[]).map_err(io::Error::other)?;
     }
-    wait_for_service(&service, ServiceState::Running, ServiceState::StartPending)
+    wait_for_service(&service, ServiceState::Running, &[ServiceState::StartPending])
 }
 
 #[cfg(windows)]
@@ -152,7 +152,12 @@ pub fn uninstall() -> io::Result<()> {
             service.stop().map_err(io::Error::other)?;
         }
     }
-    wait_for_service(&service, ServiceState::Stopped, ServiceState::StopPending)?;
+    // Stop is asynchronous. A service can report its previous state until it handles the request.
+    wait_for_service(
+        &service,
+        ServiceState::Stopped,
+        &[ServiceState::Running, ServiceState::Paused, ServiceState::StopPending],
+    )?;
     service.delete().map_err(io::Error::other)
 }
 
@@ -160,7 +165,7 @@ pub fn uninstall() -> io::Result<()> {
 fn wait_for_service(
     service: &windows_service::service::Service,
     ready: windows_service::service::ServiceState,
-    pending: windows_service::service::ServiceState,
+    pending: &[windows_service::service::ServiceState],
 ) -> io::Result<()> {
     use std::time::{Duration, Instant};
 
@@ -170,7 +175,7 @@ fn wait_for_service(
         if status.current_state == ready {
             return Ok(());
         }
-        if status.current_state != pending {
+        if !pending.contains(&status.current_state) {
             return Err(io::Error::other(format!(
                 "Weft service is {:?}, expected {ready:?} (exit code {:?})",
                 status.current_state, status.exit_code

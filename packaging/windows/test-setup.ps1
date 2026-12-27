@@ -3,12 +3,13 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$env:WEFT_LANG = 'en'
 $Setup = (Resolve-Path $Setup).Path
 $app = Join-Path $env:ProgramFiles 'Weft'
 $uninstall = Join-Path $app 'unins000.exe'
 $runKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run'
 $work = New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) "weft-setup-test-$([guid]::NewGuid())")
-$softwareState = Join-Path $env:ProgramData 'Weft\installer-test.txt'
+
 
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 $dumpbin = & $vswhere -latest -products '*' -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
@@ -23,6 +24,14 @@ function Invoke-Package([string]$File, [string]$Arguments, [string]$Log) {
         if (Test-Path $Log) { Get-Content $Log -Tail 80 }
         throw "Installer exit code $($process.ExitCode)"
     }
+}
+
+function Read-WeftDeviceKey {
+    $status = & "$app\weft.exe" status
+    if ($LASTEXITCODE -ne 0) { throw 'weftd did not respond' }
+    $key = $status | Select-String -Pattern '^Key:\s+([a-z2-7]+)\s*$'
+    if (-not $key) { throw 'No device identity reported by weftd' }
+    return $key.Matches[0].Groups[1].Value
 }
 
 function Assert-WeftInstalled {
@@ -43,12 +52,13 @@ function Assert-WeftInstalled {
             throw "$binary must run without an external Visual C++ Redistributable"
         }
     }
-    & "$app\weft.exe" status
-    if ($LASTEXITCODE -ne 0) { throw 'weftd did not respond' }
+    Read-WeftDeviceKey | Out-Null
 }
 
 $log = Join-Path $work.FullName 'setup.log'
 $installArgs = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LANG=english /LOG=""$log"""
+$uninstallLog = Join-Path $work.FullName 'uninstall.log'
+$uninstallArgs = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=""$uninstallLog"""
 try {
     $msiWasStopped = (Get-Service msiserver).Status -eq 'Stopped'
     Invoke-Package $Setup "$installArgs /LAUNCHWEFT" $log
@@ -65,7 +75,7 @@ try {
     Get-Process weft-gui -ErrorAction SilentlyContinue | Stop-Process -ErrorAction SilentlyContinue
     Invoke-Package $Setup $installArgs $log
     Assert-WeftInstalled
-    Invoke-Package $uninstall '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' $log
+    Invoke-Package $uninstall $uninstallArgs $uninstallLog
     if (Get-Service weftd -ErrorAction SilentlyContinue) { throw 'Uninstall left the Weft service installed' }
     if (Get-ItemProperty $runKey -Name Weft -ErrorAction SilentlyContinue) { throw 'Uninstall left a startup entry' }
     if ([Environment]::GetEnvironmentVariable('Path', 'Machine').Split(';') -contains $app) {
@@ -79,26 +89,21 @@ try {
         throw 'Legacy Weft MSI checksum mismatch'
     }
     Invoke-Package "$env:WINDIR\System32\msiexec.exe" "/i ""$legacy"" /qn /norestart /l*v ""$legacyLog""" $legacyLog
-    if (-not (Test-Path (Split-Path $softwareState))) {
-        New-Item -Type Directory (Split-Path $softwareState) | Out-Null
-    }
-    Set-Content $softwareState 'preserve across upgrade'
+    $oldKey = Read-WeftDeviceKey
     Invoke-Package $Setup $installArgs $log
     Assert-WeftInstalled
-    if ((Get-Content $softwareState) -ne 'preserve across upgrade') { throw 'Upgrade lost Weft state' }
+    if ((Read-WeftDeviceKey) -ne $oldKey) { throw 'Upgrade changed the Weft device identity' }
     $oldProduct = Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
         Where-Object { $_.DisplayName -eq 'Weft' -and $_.WindowsInstaller -eq 1 }
     if ($oldProduct) { throw 'Upgrade left the old MSI installed' }
-    Invoke-Package $uninstall '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' $log
-    if (-not (Test-Path $softwareState)) { throw 'Uninstall removed Weft state' }
+    Invoke-Package $uninstall $uninstallArgs $uninstallLog
 }
 catch {
-    foreach ($diagnostic in $log, (Join-Path $env:ProgramData 'Weft\weftd.log')) {
+    foreach ($diagnostic in $log, $uninstallLog, (Join-Path $env:ProgramData 'Weft\weftd.log')) {
         if (Test-Path $diagnostic) { Get-Content $diagnostic -Tail 100 -ErrorAction Continue }
     }
     throw
 }
 finally {
-    Remove-Item $softwareState -Force -ErrorAction SilentlyContinue
     Remove-Item $work.FullName -Recurse -Force -ErrorAction SilentlyContinue
 }
