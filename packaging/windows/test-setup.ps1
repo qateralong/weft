@@ -59,7 +59,7 @@ try {
     if ($msiWasStopped -and (Get-Service msiserver).Status -ne 'Stopped') {
         throw 'Clean installation started the Windows Installer service'
     }
-    if (-not (Select-String -Path $log -Pattern 'Filename: .*\\weft-gui\.exe' -Quiet)) {
+    if (-not (Select-String -Path $log -Pattern 'Started Weft GUI: .*\\weft-gui\.exe' -Quiet)) {
         throw 'The installer did not start the Weft GUI'
     }
     Get-Process weft-gui -ErrorAction SilentlyContinue | Stop-Process -ErrorAction SilentlyContinue
@@ -94,7 +94,7 @@ try {
 }
 catch {
     foreach ($diagnostic in $log, (Join-Path $env:ProgramData 'Weft\weftd.log')) {
-        if (Test-Path $diagnostic) { Get-Content $diagnostic -Tail 100 }
+        if (Test-Path $diagnostic) { Get-Content $diagnostic -Tail 100 -ErrorAction Continue }
     }
     throw
 }

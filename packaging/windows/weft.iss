@@ -52,9 +52,6 @@ Name: "{autoprograms}\Weft"; Filename: "{app}\weft-gui.exe"; WorkingDir: "{app}"
 Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Weft"; ValueData: """{app}\weft-gui.exe"" --hidden"; Flags: uninsdeletevalue
 Root: HKLM; Subkey: "Software\Weft\Setup"; Flags: uninsdeletekeyifempty
 
-[Run]
-Filename: "{app}\weft-gui.exe"; WorkingDir: "{app}"; Flags: nowait runasoriginaluser; Check: LaunchWeft
-
 [UninstallRun]
 Filename: "{app}\weftd.exe"; Parameters: "service cleanup"; Flags: runhidden skipifdoesntexist; RunOnceId: "WeftCleanup"
 
@@ -265,15 +262,31 @@ begin
 end;
 
 procedure CurStepChanged(Step: TSetupStep);
+var
+  Gui: String;
+  ExitCode: Integer;
 begin
   if Step = ssInstall then
     RemovePreviousMsi;
   if Step = ssPostInstall then begin
     RunServiceCommand('install');
     AddToPath;
-  end;
-  if Step = ssDone then
     InstallationFinished := True;
+  end;
+  if (Step = ssDone) and InstallationFinished and LaunchWeft then begin
+    Gui := ExpandConstant('{app}\weft-gui.exe');
+    if not ExecAsOriginalUser(Gui, '', ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, ExitCode) then
+      RaiseException('Could not open Weft: ' + SysErrorMessage(ExitCode));
+    Log('Started Weft GUI: ' + Gui);
+  end;
+end;
+
+function GetCustomSetupExitCode: Integer;
+begin
+  if InstallationFinished then
+    Result := 0
+  else
+    Result := 1;
 end;
 
 procedure DeinitializeSetup;

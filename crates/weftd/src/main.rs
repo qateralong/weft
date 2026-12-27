@@ -137,9 +137,11 @@ fn protect(dir: &std::path::Path) {
     if dir != default_state_dir() {
         return;
     }
+    // Set inheritable permissions on the directory. Applying the same flags
+    // recursively to files can remove the access that they inherit from it.
     let result = std::process::Command::new("icacls")
         .arg(dir)
-        .args(["/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", "/T", "/Q"])
+        .args(["/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", "/Q"])
         .creation_flags(CREATE_NO_WINDOW)
         .status();
     if !result.is_ok_and(|status| status.success()) {
