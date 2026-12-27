@@ -958,7 +958,12 @@ impl Daemon {
             self.addresses.clear();
             self.mesh.set_locals(&[]);
         }
-        self.mesh.update_peers(std::time::Instant::now(), self.peer_configs());
+        let peers = self.peer_configs();
+        if let Some(tun) = &self.tun {
+            let addresses: Vec<Ipv4Addr> = peers.iter().map(|peer| peer.address).collect();
+            tun.set_peer_routes(&addresses);
+        }
+        self.mesh.update_peers(std::time::Instant::now(), peers);
         self.update_names();
     }
 

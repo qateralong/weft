@@ -9,6 +9,8 @@ pub use dns::Dns;
 
 mod dns;
 mod routes;
+#[cfg(target_os = "linux")]
+mod tailscale;
 #[cfg(windows)]
 mod windows;
 
@@ -56,9 +58,13 @@ pub struct Tun {
     name: String,
     dns: Option<Dns>,
     dns_configured: Arc<AtomicBool>,
+    #[cfg(target_os = "linux")]
+    _tailscale: tailscale::Guard,
     /// Address pools whose peers the Windows firewall lets in.
     #[cfg(windows)]
     pools: windows::Pools,
+    #[cfg(target_os = "macos")]
+    peer_routes: std::sync::Mutex<Vec<Ipv4Addr>>,
 }
 
 impl Tun {
@@ -74,9 +80,11 @@ impl Tun {
         let device = builder.build_async()?;
         let name = device.name().unwrap_or_else(|_| config.name.clone());
         let dns_configured = Arc::new(AtomicBool::new(false));
+        #[cfg(target_os = "linux")]
+        let tailscale = tailscale::Guard::start(&name);
         #[cfg(windows)]
         let pools = {
-            let pools = windows::Pools::new(config.network());
+            let pools = windows::Pools::new(config.network(), config.dns.as_ref().map(|dns| dns.server));
             windows::configure(&name, pools.clone(), &config.routes, config.dns.as_ref());
             dns_configured.store(config.dns.is_some(), Ordering::Relaxed);
             pools
@@ -97,8 +105,12 @@ impl Tun {
             name,
             dns: config.dns.clone(),
             dns_configured,
+            #[cfg(target_os = "linux")]
+            _tailscale: tailscale,
             #[cfg(windows)]
             pools,
+            #[cfg(target_os = "macos")]
+            peer_routes: std::sync::Mutex::new(Vec::new()),
         })
     }
 
@@ -129,6 +141,29 @@ impl Tun {
         Ok(())
     }
 
+    /// Routes peer addresses directly into the interface, so another VPN's route for the shared range cannot capture them.
+    pub fn set_peer_routes(&self, addresses: &[Ipv4Addr]) {
+        #[cfg(target_os = "macos")]
+        {
+            let name = &self.name;
+            let mut known = self.peer_routes.lock().unwrap();
+            known.retain(|address| {
+                let keep = addresses.contains(address);
+                if !keep {
+                    routes::remove_peer(name, *address);
+                }
+                keep
+            });
+            for &address in addresses {
+                if !known.contains(&address) && routes::add_peer(name, address) {
+                    known.push(address);
+                }
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = addresses;
+    }
+
     pub async fn recv(&self, buf: &mut [u8]) -> io::Result<usize> {
         self.device.recv(buf).await
     }
@@ -150,6 +185,8 @@ impl Drop for Tun {
 pub fn cleanup() {
     #[cfg(windows)]
     windows::cleanup();
+    #[cfg(target_os = "linux")]
+    tailscale::remove();
     #[cfg(not(windows))]
     dns::remove(&Dns { server: Ipv4Addr::UNSPECIFIED, domain: dns::DOMAIN.to_string() });
 }

@@ -13,5 +13,5 @@ pub use link::{Host, Link, LinkError};
 pub use obfs::{LengthMask, ObfsKey};
 pub use packet::{HEADER_LEN, Header, MIN_PACKET_LEN, PacketError, TAG_LEN};
 
-/// Virtual address where every daemon answers DNS queries for peer names.
-pub const DNS_ADDRESS: Ipv4Addr = Ipv4Addr::new(100, 100, 100, 100);
+/// Virtual address where every daemon answers DNS queries for peer names, clear of Tailscale's 100.100.100.100.
+pub const DNS_ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 1);

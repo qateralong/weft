@@ -107,7 +107,7 @@ weft a status | grep '^Status'
 ping_b 2
 echo "--- peer names through the daemon resolver"
 addr_a=$(weft a status | awk -F': *' '/^Address/ {print $2}')
-dig_a() { nsenter --net=/run/netns/a dig +short +time=2 +tries=2 @100.100.100.100 "$@"; }
+dig_a() { nsenter --net=/run/netns/a dig +short +time=2 +tries=2 @192.0.2.1 "$@"; }
 [ "$(dig_a bob.weft)" = "$addr_b" ]
 [ "$(dig_a ALICE.weft)" = "$addr_a" ]
 [ -z "$(dig_a nobody.weft)" ]

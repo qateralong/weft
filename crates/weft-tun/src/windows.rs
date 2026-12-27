@@ -10,16 +10,20 @@ const SERVER_RULE: &str = "Weft server";
 
 /// The address pools of all servers, shared with scripts that run later.
 #[derive(Clone)]
-pub struct Pools(Arc<Mutex<Vec<String>>>);
+pub struct Pools {
+    pools: Arc<Mutex<Vec<String>>>,
+    dns: Option<String>,
+}
 
 impl Pools {
-    pub fn new(first: String) -> Self {
-        Self(Arc::new(Mutex::new(vec![first])))
+    pub fn new(first: String, dns: Option<std::net::Ipv4Addr>) -> Self {
+        Self { pools: Arc::new(Mutex::new(vec![first])), dns: dns.map(|server| format!("{server}/32")) }
     }
 
     fn list(&self) -> String {
-        let pools = self.0.lock().unwrap();
-        pools.iter().map(|pool| format!("'{pool}'")).collect::<Vec<_>>().join(",")
+        let pools = self.pools.lock().unwrap();
+        let dns = self.dns.iter().map(|server| format!("'{server}'"));
+        pools.iter().map(|pool| format!("'{pool}'")).chain(dns).collect::<Vec<_>>().join(",")
     }
 }
 
@@ -114,7 +118,7 @@ pub fn configure(alias: &str, pools: Pools, routes: &[crate::Route], dns: Option
 /// Lets in the peers of a pool added or removed later.
 pub fn allow_pools(alias: &str, pools: Pools, added: Option<String>, removed: Option<String>) {
     {
-        let mut list = pools.0.lock().unwrap();
+        let mut list = pools.pools.lock().unwrap();
         if let Some(pool) = added.filter(|pool| !list.contains(pool)) {
             list.push(pool);
         }

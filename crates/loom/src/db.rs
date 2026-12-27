@@ -217,8 +217,7 @@ impl Db {
             }
             None => {
                 let wanted = preferred.map(u32::from).filter(|&address| {
-                    (pool.first_host()..=pool.last_host()).contains(&address)
-                        && address != u32::from(weft_proto::DNS_ADDRESS)
+                    (pool.first_host()..=pool.last_host()).contains(&address) && !is_dns_address(address)
                 });
                 let wanted = match wanted {
                     Some(address) if !address_taken(&tx, address)? => Some(address),
@@ -840,6 +839,12 @@ pub fn name_key(name: &str) -> String {
 }
 
 const KEYED_PROBES: u32 = 64;
+// Older clients still resolve peer names at this address.
+const LEGACY_DNS_ADDRESS: Ipv4Addr = Ipv4Addr::new(100, 100, 100, 100);
+
+fn is_dns_address(address: u32) -> bool {
+    address == u32::from(weft_proto::DNS_ADDRESS) || address == u32::from(LEGACY_DNS_ADDRESS)
+}
 
 /// An address derived from the key, so a device gets the same address on every server with the
 /// same pool and devices from different servers rarely clash on a client that uses both.
@@ -849,7 +854,7 @@ fn keyed_address(conn: &Connection, pool: &Pool, key: &PublicKey) -> Result<Opti
     let start = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) % hosts;
     for step in 0..KEYED_PROBES.min(hosts) {
         let candidate = pool.first_host() + (start + step) % hosts;
-        if candidate == u32::from(weft_proto::DNS_ADDRESS) {
+        if is_dns_address(candidate) {
             continue;
         }
         if !address_taken(conn, candidate)? {
@@ -869,7 +874,7 @@ fn free_address(conn: &Connection, pool: &Pool) -> Result<u32, DbError> {
     let taken = stmt.query_map([pool.first_host(), pool.last_host()], |row| row.get::<_, u32>(0))?;
     for address in taken {
         let address = address?;
-        if candidate == u32::from(weft_proto::DNS_ADDRESS) {
+        if is_dns_address(candidate) {
             candidate += 1;
         }
         if address > candidate {
@@ -877,7 +882,7 @@ fn free_address(conn: &Connection, pool: &Pool) -> Result<u32, DbError> {
         }
         candidate = candidate.max(address + 1);
     }
-    if candidate == u32::from(weft_proto::DNS_ADDRESS) {
+    if is_dns_address(candidate) {
         candidate += 1;
     }
     if candidate > pool.last_host() {
@@ -932,6 +937,18 @@ mod tests {
 
     #[test]
     fn skips_the_dns_address() {
+        let mut db = Db::open_in_memory().unwrap();
+        let pool: Pool = "192.0.2.0/29".parse().unwrap();
+        let mut addresses: Vec<Ipv4Addr> =
+            (1..=5).map(|n| db.upsert_device(&key(n), "d", &pool).unwrap().address).collect();
+        addresses.sort();
+        let expected: Vec<Ipv4Addr> = [2, 3, 4, 5, 6].map(|n| Ipv4Addr::new(192, 0, 2, n)).to_vec();
+        assert_eq!(addresses, expected);
+        assert!(matches!(db.upsert_device(&key(6), "d", &pool), Err(DbError::PoolExhausted)));
+    }
+
+    #[test]
+    fn skips_the_legacy_dns_address() {
         let mut db = Db::open_in_memory().unwrap();
         let pool: Pool = "100.100.100.96/29".parse().unwrap();
         let mut addresses: Vec<Ipv4Addr> =
