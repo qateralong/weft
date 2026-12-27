@@ -16,6 +16,8 @@ jobs:
           ref: ${{ inputs.source-ref }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
       - run: cargo build --release --locked -p weftd -p weft -p weft-gui
       - name: Build Windows x64 setup
         run: ./packaging/windows/build-setup.ps1 -Bin target/release -Output dist

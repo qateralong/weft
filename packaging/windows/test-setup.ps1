@@ -40,27 +40,22 @@ function Assert-WeftInstalled {
 $log = Join-Path $work.FullName 'setup.log'
 $installArgs = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LANG=english /LOG=""$log"""
 try {
-    # GitHub's disposable Windows runner exercises clean installation without MSI.
-    $msi = Get-Service msiserver
-    $originalStartType = $msi.StartType
-    $wasRunning = $msi.Status -eq 'Running'
-    try {
-        Stop-Service msiserver
-        Set-Service msiserver -StartupType Disabled
-        Invoke-Package $Setup "$installArgs /LAUNCHWEFT" $log
-        Assert-WeftInstalled
-        if (-not (Select-String -Path $log -Pattern 'Filename: .*\\weft-gui\.exe' -Quiet)) {
-            throw 'The installer did not start the Weft GUI'
-        }
-        Get-Process weft-gui -ErrorAction SilentlyContinue | Stop-Process
-        Invoke-Package $Setup $installArgs $log
-        Assert-WeftInstalled
-        Invoke-Package $uninstall '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' $log
+    $msiWasStopped = (Get-Service msiserver).Status -eq 'Stopped'
+    Invoke-Package $Setup "$installArgs /LAUNCHWEFT" $log
+    Assert-WeftInstalled
+    if (-not (Select-String -Path $log -SimpleMatch 'No previous Weft MSI registration. Skipping Windows Installer.' -Quiet)) {
+        throw 'A clean install should skip Windows Installer'
     }
-    finally {
-        Set-Service msiserver -StartupType $originalStartType
-        if ($wasRunning) { Start-Service msiserver }
+    if ($msiWasStopped -and (Get-Service msiserver).Status -ne 'Stopped') {
+        throw 'Clean installation started the Windows Installer service'
     }
+    if (-not (Select-String -Path $log -Pattern 'Filename: .*\\weft-gui\.exe' -Quiet)) {
+        throw 'The installer did not start the Weft GUI'
+    }
+    Get-Process weft-gui -ErrorAction SilentlyContinue | Stop-Process -ErrorAction SilentlyContinue
+    Invoke-Package $Setup $installArgs $log
+    Assert-WeftInstalled
+    Invoke-Package $uninstall '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' $log
     if (Get-Service weftd -ErrorAction SilentlyContinue) { throw 'Uninstall left the Weft service installed' }
     if (Get-ItemProperty $runKey -Name Weft -ErrorAction SilentlyContinue) { throw 'Uninstall left a startup entry' }
     if ([Environment]::GetEnvironmentVariable('Path', 'Machine').Split(';') -contains $app) {

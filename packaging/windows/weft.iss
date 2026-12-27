@@ -14,7 +14,7 @@ AppPublisherURL=https://github.com/qateralong/weft
 AppUpdatesURL=https://github.com/qateralong/weft/releases
 SetupArchitecture=x64
 UseSetupLdr=x64
-MinVersion=10.0.17763
+MinVersion=10.0
 PrivilegesRequired=admin
 DefaultDirName={autopf}\Weft
 DisableDirPage=yes
@@ -32,6 +32,7 @@ CloseApplications=yes
 RestartApplications=no
 ChangesEnvironment=yes
 SetupLogging=yes
+UninstallLogging=yes
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -61,6 +62,7 @@ const
   WeftUpgradeCode = '{6F3B8C2E-5A41-4D7E-9B0C-2E8F1A7D4C90}';
   EnvKey = 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment';
   SetupKey = 'Software\Weft\Setup';
+  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall';
   ErrorServiceDoesNotExist = 1060;
   ErrorNoMoreItems = 259;
   ServiceQueryStatus = $0004;
@@ -142,14 +144,39 @@ begin
   end;
 end;
 
+function HasPreviousMsi: Boolean;
+var
+  Subkeys: TArrayOfString;
+  Index: Integer;
+  Key, Name, Publisher: String;
+  Installer: Cardinal;
+begin
+  Result := False;
+  if not RegGetSubkeyNames(HKLM, UninstallKey, Subkeys) then
+    Exit;
+  for Index := 0 to GetArrayLength(Subkeys) - 1 do begin
+    Key := UninstallKey + '\' + Subkeys[Index];
+    if RegQueryDWordValue(HKLM, Key, 'WindowsInstaller', Installer) and (Installer = 1) and
+       RegQueryStringValue(HKLM, Key, 'DisplayName', Name) and (Name = 'Weft') and
+       RegQueryStringValue(HKLM, Key, 'Publisher', Publisher) and (Publisher = 'Weft') then begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
 procedure RemovePreviousMsi;
 var
   ProductCode: String;
   MsiResult: Cardinal;
   ExitCode: Integer;
 begin
-  if not FileExists(ExpandConstant('{sys}\msi.dll')) then
+  if not HasPreviousMsi then begin
+    Log('No previous Weft MSI registration. Skipping Windows Installer.');
     Exit;
+  end;
+  if not FileExists(ExpandConstant('{sys}\msi.dll')) then
+    RaiseException('The old Weft MSI is still installed. Remove it before installing this version.');
   repeat
     SetLength(ProductCode, 39);
     MsiResult := MsiEnumRelatedProducts(WeftUpgradeCode, 0, 0, ProductCode);
@@ -161,6 +188,8 @@ begin
     if not Exec(ExpandConstant('{sys}\msiexec.exe'), '/x ' + ProductCode + ' /qn /norestart',
       '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then
       RaiseException('Could not launch the previous Weft MSI uninstaller: ' + SysErrorMessage(ExitCode));
+    if (ExitCode = 3010) or (ExitCode = 1641) then
+      RaiseException('Restart Windows to finish removing the old Weft MSI, then run Setup again.');
     if ExitCode <> 0 then
       RaiseException('Could not remove the previous Weft MSI. Windows Installer returned ' + IntToStr(ExitCode) + '.');
     Log('Removed the previous Weft MSI: ' + ProductCode);
@@ -171,8 +200,8 @@ procedure RunServiceCommand(Action: String);
 var
   ExitCode: Integer;
 begin
-  if not Exec(ExpandConstant('{app}\weftd.exe'), 'service ' + Action, '', SW_HIDE,
-    ewWaitUntilTerminated, ExitCode) then
+  if not ExecAndLogOutput(ExpandConstant('{app}\weftd.exe'), 'service ' + Action, '', SW_HIDE,
+    ewWaitUntilTerminated, ExitCode, nil) then
     RaiseException('Could not start weftd.exe: ' + SysErrorMessage(ExitCode));
   if ExitCode <> 0 then
     RaiseException('Weft service ' + Action + ' failed with exit code ' + IntToStr(ExitCode) + '.');
