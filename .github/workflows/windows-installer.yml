@@ -10,6 +10,8 @@ on:
 jobs:
   setup:
     runs-on: windows-latest
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -18,9 +20,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-      - run: cargo build --release --locked -p weftd -p weft -p weft-gui
+      - run: cargo build --release --locked --target x86_64-pc-windows-msvc -p weftd -p weft -p weft-gui
       - name: Build Windows x64 setup
-        run: ./packaging/windows/build-setup.ps1 -Bin target/release -Output dist
+        run: ./packaging/windows/build-setup.ps1 -Bin target/x86_64-pc-windows-msvc/release -Output dist
       - name: Test clean install, repair, uninstall and MSI upgrade
         run: ./packaging/windows/test-setup.ps1 -Setup (Get-ChildItem dist/*-x64-setup.exe).FullName
       - uses: actions/upload-artifact@v4

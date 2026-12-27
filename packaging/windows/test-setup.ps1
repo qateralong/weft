@@ -10,6 +10,10 @@ $runKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run'
 $work = New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) "weft-setup-test-$([guid]::NewGuid())")
 $softwareState = Join-Path $env:ProgramData 'Weft\installer-test.txt'
 
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+$dumpbin = & $vswhere -latest -products '*' -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+if (-not $dumpbin) { throw 'Could not find the MSVC dependency inspection tool' }
+
 function Invoke-Package([string]$File, [string]$Arguments, [string]$Log) {
     $oldTime = Get-Date
     $process = Start-Process $File -ArgumentList $Arguments -PassThru
@@ -32,6 +36,12 @@ function Assert-WeftInstalled {
     $pathEntries = [Environment]::GetEnvironmentVariable('Path', 'Machine').Split(';')
     if (@($pathEntries | Where-Object { $_ -eq $app }).Count -ne 1) {
         throw 'Expected exactly one Weft entry in the system PATH'
+    }
+    foreach ($binary in 'weft.exe', 'weftd.exe', 'weft-gui.exe') {
+        $imports = & $dumpbin /DEPENDENTS (Join-Path $app $binary)
+        if ($LASTEXITCODE -ne 0 -or $imports -match '^\s*(vcruntime|msvcp)[\w_]*\.dll\s*$') {
+            throw "$binary must run without an external Visual C++ Redistributable"
+        }
     }
     & "$app\weft.exe" status
     if ($LASTEXITCODE -ne 0) { throw 'weftd did not respond' }
