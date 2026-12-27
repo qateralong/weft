@@ -36,6 +36,8 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev
       - run: cargo build --release --locked -p weftd -p weft -p weft-gui -p loom
       - name: Packages
+        env:
+          ADD_MISSING_119: ${{ inputs.tag == 'v1.1.19' }}
         run: |
           curl -fsSL -o nfpm.deb "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_${{ matrix.arch }}.deb"
           sudo dpkg -i nfpm.deb
@@ -43,6 +45,9 @@ jobs:
           mkdir dist
           for name in weft loom; do
             for packager in deb rpm archlinux; do
+              if [[ "$ADD_MISSING_119" == true && "$ARCH" == amd64 && "$packager" == archlinux ]]; then
+                continue
+              fi
               nfpm package --config "packaging/linux/nfpm-$name.yaml" --packager "$packager" --target dist/
             done
           done
@@ -64,6 +69,7 @@ jobs:
           path: dist/*
 
   windows:
+    if: inputs.tag != 'v1.1.19'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -185,17 +191,22 @@ jobs:
           docker exec loom loom link --host 127.0.0.1
           docker logs loom
           test "$(docker inspect -f '{{.State.Running}}' loom)" = true
-      - if: startsWith(github.ref, 'refs/tags/v')
+      - if: startsWith(github.ref, 'refs/tags/v') || inputs.tag == 'v1.1.19'
         name: Push
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          version=${GITHUB_REF_NAME#v}
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          version=${TAG#v}
           docker tag ghcr.io/qateralong/loom:latest "ghcr.io/qateralong/loom:$version"
           docker push ghcr.io/qateralong/loom:latest
           docker push "ghcr.io/qateralong/loom:$version"
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: >-
+      ${{ !cancelled() && !failure() &&
+          (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') }}
     needs: [linux, windows, macos, docker, loom-static]
     runs-on: ubuntu-latest
     permissions:
@@ -209,7 +220,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if [[ "$TAG" == v1.1.19 ]]; then
+            gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY"
+          elif gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "Weft ${TAG#v}" --notes ""
