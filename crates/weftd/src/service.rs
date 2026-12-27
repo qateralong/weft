@@ -198,7 +198,8 @@ pub mod windows {
 
     use super::NAME;
 
-    type Runner = Box<dyn FnOnce(watch::Receiver<bool>) -> std::io::Result<()> + Send>;
+    type Ready = Box<dyn FnOnce()>;
+    type Runner = Box<dyn FnOnce(watch::Receiver<bool>, Ready) -> std::io::Result<()> + Send>;
 
     static RUNNER: OnceLock<std::sync::Mutex<Option<Runner>>> = OnceLock::new();
 
@@ -220,23 +221,35 @@ pub mod windows {
             _ => ServiceControlHandlerResult::NotImplemented,
         };
         let Ok(status) = service_control_handler::register(NAME, handler) else { return };
-        let report = |state, accept, code| {
+        let report = move |state, accept, code, wait_hint| {
             let _ = status.set_service_status(ServiceStatus {
                 service_type: ServiceType::OWN_PROCESS,
                 current_state: state,
                 controls_accepted: accept,
                 exit_code: ServiceExitCode::Win32(code),
                 checkpoint: 0,
-                wait_hint: Duration::default(),
+                wait_hint,
                 process_id: None,
             });
         };
-        report(ServiceState::Running, ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN, 0);
+        report(ServiceState::StartPending, ServiceControlAccept::empty(), 0, Duration::from_secs(30));
+        let ready = Box::new(move || {
+            report(
+                ServiceState::Running,
+                ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
+                0,
+                Duration::ZERO,
+            );
+        });
         let runner = RUNNER.get().and_then(|cell| cell.lock().ok()?.take());
-        let code = match runner.map(|run| run(stop_rx)) {
+        let code = match runner.map(|run| run(stop_rx, ready)) {
             Some(Ok(())) => 0,
-            _ => 1,
+            Some(Err(error)) => {
+                tracing::error!(%error, "Windows service failed");
+                1
+            }
+            None => 1,
         };
-        report(ServiceState::Stopped, ServiceControlAccept::empty(), code);
+        report(ServiceState::Stopped, ServiceControlAccept::empty(), code, Duration::ZERO);
     }
 }

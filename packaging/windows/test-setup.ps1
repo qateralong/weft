@@ -28,7 +28,7 @@ function Invoke-Package([string]$File, [string]$Arguments, [string]$Log) {
 function Assert-WeftInstalled {
     $service = Get-Service weftd
     if ($service.Status -ne 'Running' -or $service.StartType -ne 'Automatic') {
-        throw 'Expected weftd to be running with automatic startup'
+        throw "Expected weftd to be running with automatic startup, got $($service.Status), $($service.StartType)"
     }
     if ((Get-ItemPropertyValue $runKey Weft) -ne ('"' + $app + '\weft-gui.exe" --hidden')) {
         throw 'Missing Weft sign-in startup entry'
@@ -91,6 +91,12 @@ try {
     if ($oldProduct) { throw 'Upgrade left the old MSI installed' }
     Invoke-Package $uninstall '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' $log
     if (-not (Test-Path $softwareState)) { throw 'Uninstall removed Weft state' }
+}
+catch {
+    foreach ($diagnostic in $log, (Join-Path $env:ProgramData 'Weft\weftd.log')) {
+        if (Test-Path $diagnostic) { Get-Content $diagnostic -Tail 100 }
+    }
+    throw
 }
 finally {
     Remove-Item $softwareState -Force -ErrorAction SilentlyContinue

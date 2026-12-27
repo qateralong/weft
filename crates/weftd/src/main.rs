@@ -90,7 +90,7 @@ fn main() -> ExitCode {
         Some(Command::Service { action: ServiceAction::Run }) => run_service(args.options),
         None => {
             init_logging(None);
-            run(args.options, shutdown())
+            run(args.options, shutdown(), || {})
         }
     };
     match result {
@@ -147,7 +147,7 @@ fn protect(dir: &std::path::Path) {
     }
 }
 
-fn run(options: Options, shutdown: impl Future<Output = ()>) -> Result<(), BoxError> {
+fn run(options: Options, shutdown: impl Future<Output = ()>, ready: impl FnOnce()) -> Result<(), BoxError> {
     #[cfg(unix)]
     raise_file_limit();
     let state_dir = options.state_dir.unwrap_or_else(default_state_dir);
@@ -168,6 +168,7 @@ fn run(options: Options, shutdown: impl Future<Output = ()>) -> Result<(), BoxEr
         };
         let daemon = daemon::Daemon::new(keypair, settings, daemon_options, commands_rx).await?;
         tokio::spawn(ipc::serve(listener, commands_tx));
+        ready();
         tokio::select! {
             _ = daemon.run() => {}
             _ = shutdown => tracing::info!("shutting down"),
@@ -183,11 +184,11 @@ fn run_service(options: Options) -> Result<(), BoxError> {
     std::fs::create_dir_all(&state_dir)?;
     protect(&state_dir);
     init_logging(Some(state_dir.join("weftd.log")));
-    service::windows::dispatch(Box::new(move |mut stop| {
+    service::windows::dispatch(Box::new(move |mut stop, ready| {
         let stopped = async move {
             let _ = stop.wait_for(|stopped| *stopped).await;
         };
-        run(options, stopped).map_err(std::io::Error::other)
+        run(options, stopped, ready).map_err(std::io::Error::other)
     }))?;
     Ok(())
 }

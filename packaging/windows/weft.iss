@@ -8,6 +8,7 @@
 [Setup]
 AppId={{6F3B8C2E-5A41-4D7E-9B0C-2E8F1A7D4C90}
 AppName=Weft
+SetupMutex=WeftSetup
 AppVersion={#Version}
 AppPublisher=Weft
 AppPublisherURL=https://github.com/qateralong/weft
@@ -110,7 +111,9 @@ var
   Manager, Service: NativeUInt;
   Status: TServiceStatus;
   ErrorCode, Attempts: Integer;
+  StopRequested: Boolean;
 begin
+  StopRequested := False;
   Manager := OpenSCManager(0, 0, 1);
   if Manager = 0 then
     RaiseException('Could not open Windows Service Control Manager: ' + SysErrorMessage(DLLGetLastError));
@@ -128,9 +131,11 @@ begin
           RaiseException('Could not query the Weft service: ' + SysErrorMessage(DLLGetLastError));
         if Status.CurrentState = ServiceStopped then
           Exit;
-        if (Status.CurrentState <> ServiceStopPending) and (Status.CurrentState <> ServiceStartPending) then begin
+        if not StopRequested and (Status.CurrentState <> ServiceStopPending) and
+           (Status.CurrentState <> ServiceStartPending) then begin
           if not ControlService(Service, 1, Status) then
             RaiseException('Could not stop the Weft service: ' + SysErrorMessage(DLLGetLastError));
+          StopRequested := True;
           RestartPreviousService := True;
         end;
         Sleep(100);
@@ -249,12 +254,20 @@ begin
   end;
 end;
 
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  try
+    StopPreviousService;
+  except
+    Result := GetExceptionMessage;
+  end;
+end;
+
 procedure CurStepChanged(Step: TSetupStep);
 begin
-  if Step = ssInstall then begin
+  if Step = ssInstall then
     RemovePreviousMsi;
-    StopPreviousService;
-  end;
   if Step = ssPostInstall then begin
     RunServiceCommand('install');
     AddToPath;
